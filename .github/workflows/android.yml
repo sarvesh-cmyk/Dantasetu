@@ -6,6 +6,9 @@ on:
 permissions:
   contents: write
 concurrency: { group: android, cancel-in-progress: true }
+defaults:
+  run:
+    shell: bash
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -17,10 +20,11 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - name: Create Android project
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/build.txt") 2>&1
           mkdir -p app/www && cp index.html icon-192.png icon-512.png manifest.webmanifest app/www/
           cd app
           npm init -y
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --save-exact @capacitor/core@9.2.0 @capacitor/android@9.2.0 @capacitor/cli@8.7.1
           npx cap init Dantsetu in.dantsetu.app --web-dir www
           npx cap add android
           res=android/app/src/main/res
@@ -29,8 +33,9 @@ jobs:
       - name: Build
         working-directory: app/android
         run: |
+          exec > >(tee -a "$RUNNER_TEMP/build.txt") 2>&1
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk ../../dantsetu.apk
       - name: Publish download
         uses: softprops/action-gh-release@v2
@@ -39,3 +44,14 @@ jobs:
           name: Dantsetu for Android (build ${{ github.run_number }})
           make_latest: true
           files: dantsetu.apk
+      - name: Save the error log
+        if: failure()
+        run: |
+          git config user.name "build"
+          git config user.email "build@users.noreply.github.com"
+          git checkout --orphan build-log
+          git rm -rfq --cached .
+          tail -n 400 "$RUNNER_TEMP/build.txt" > build-log.txt
+          git add -f build-log.txt
+          git commit -qm "Build log"
+          git push -f origin build-log
